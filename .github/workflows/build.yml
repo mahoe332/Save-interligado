@@ -1,0 +1,55 @@
+name: build
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name SaveBridge --paths . scripts/entry.py
+      - name: Verificar o executável
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/SaveBridge.exe -ArgumentList "selftest","--out","selftest.txt" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "o executável não terminou" }
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { throw "selftest falhou" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveBridge-windows-x64
+          path: dist/SaveBridge.exe
+  python311:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - run: gradle -p android assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveBridge-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
