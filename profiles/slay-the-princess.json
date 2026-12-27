@@ -1,0 +1,36 @@
+{
+  "profile_schema": 1,
+  "game": {
+    "title": "Slay the Princess — The Pristine Cut",
+    "steam_app_id": "1989270",
+    "android_packages": [
+      "su.viende.slaytheprincess"
+    ],
+    "aliases": [
+      "Slay the Princess"
+    ]
+  },
+  "android": {
+    "save_paths": [
+      "Android/data/su.viende.slaytheprincess/files"
+    ],
+    "format": "Ren'Py (.save + persistent)",
+    "version": ""
+  },
+  "windows": {
+    "save_paths": [
+      "%APPDATA%/RenPy/SlaythePrincess-1651597024"
+    ],
+    "format": "Ren'Py (.save + persistent)",
+    "version": ""
+  },
+  "compatibility": {
+    "mode": "direct",
+    "validated": false,
+    "adapter": null
+  },
+  "notes": "Save real achado via ADB em 2026-12-25: saves/*.save + persistent no celular, mesma estrutura da pasta RenPy no PC. Cópia direta ainda por validar abrindo o jogo dos dois lados. Validado pelo usuário em 2026-12-25: sincronizou e funcionou perfeitamente nos dois lados.",
+  "android_save_path": "/sdcard/Android/data/su.viende.slaytheprincess/files/saves",
+  "windows_save_path": "%APPDATA%/RenPy/SlaythePrincess-1651597024",
+  "validated": true
+}

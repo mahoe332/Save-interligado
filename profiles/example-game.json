@@ -1,0 +1,25 @@
+{
+  "profile_schema": 1,
+  "game": {
+    "title": "Example Game (FICTÍCIO - só exemplo de formato)",
+    "steam_app_id": "123456",
+    "android_packages": ["com.example.game"],
+    "aliases": ["Example Game Remastered"]
+  },
+  "android": {
+    "save_paths": ["Android/data/com.example.game/files/SaveGames"],
+    "format": "desconhecido",
+    "version": ""
+  },
+  "windows": {
+    "save_paths": ["%USERPROFILE%/Saved Games/Example Game"],
+    "format": "desconhecido",
+    "version": ""
+  },
+  "compatibility": {
+    "mode": "unknown",
+    "validated": false,
+    "adapter": null
+  },
+  "notes": "Perfil fictício. Não use estes caminhos num jogo real sem confirmar."
+}

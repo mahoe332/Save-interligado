@@ -1,0 +1,30 @@
+{
+  "profile_schema": 1,
+  "game": {
+    "title": "Absolum",
+    "steam_app_id": "1904480",
+    "android_packages": [
+      "com.playdigious.absolum"
+    ],
+    "aliases": []
+  },
+  "android": {
+    "save_paths": [],
+    "format": "nuvem Google Play Games",
+    "version": ""
+  },
+  "windows": {
+    "save_paths": [],
+    "format": "",
+    "version": ""
+  },
+  "compatibility": {
+    "mode": "unknown",
+    "validated": false,
+    "adapter": null
+  },
+  "notes": "Save local real achado via ADB em 2026-12-25: GuardCrushGames/Absolum/Save.bin (+Config.txt) no celular, apesar da nuvem Google Play Games. Compatibilidade com a pasta Steam ainda por validar. Validado pelo usuário em 2026-12-25: sincronizou e funcionou perfeitamente nos dois lados.",
+  "android_save_path": "/sdcard/Android/data/com.playdigious.absolum/files/GuardCrushGames/Absolum",
+  "windows_save_path": "%LOCALAPPDATA%/Absolum_SaveGame_Steam",
+  "validated": true
+}
