@@ -9,7 +9,7 @@ a versão correspondente do mesmo jogo na **Steam para Windows**.
 > versão Steam, consolas, emuladores como finalidade própria e outras
 > lojas estão fora do âmbito.
 
-## O que já funciona (v1.11.2 — automático)
+## O que já funciona (v1.11.14 — automático)
 
 - **Scanner Steam (Windows):** detecta a instalação (registro do Windows +
   caminhos comuns), lê `steamapps/libraryfolders.vdf`, enumera
@@ -55,7 +55,7 @@ a versão correspondente do mesmo jogo na **Steam para Windows**.
 ## Como usar (Windows)
 
 ### Pacote pronto (sem instalar Python)
-Baixe `savebridge-v1.11.2-windows-pronto.zip`, extraia e abra
+Baixe `savebridge-v1.11.14-windows-pronto.zip`, extraia e abra
 `SaveBridge.exe` (ou `SaveBridge.bat`). Ele já traz Python e PySide6
 embutidos. O executável não tem assinatura digital, então o SmartScreen
 pode avisar na primeira vez.

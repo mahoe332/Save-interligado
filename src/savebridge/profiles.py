@@ -142,6 +142,9 @@ def match_confidence(android_title: str, steam_title: str,
     generic = {"pc", "nativo", "port", "android", "mobile", "edition",
                "remastered", "the", "de", "do", "da"}
     a_tokens = {t for t in a.split() if t not in generic}
+    # "Hades (PC nativo)" sem o enfeite é exatamente "Hades".
+    if a_tokens and any(a_tokens == set(c.split()) for c in candidates):
+        return 1.0
     if len(a_tokens) >= 2:
         for c in candidates:
             if a_tokens <= set(c.split()):

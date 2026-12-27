@@ -95,15 +95,35 @@ def phone_only_matches(android_apps, used_packages: set,
         if candidate is None:
             continue
         title = app.get("name") or package
+        # Mesmo sem o jogo instalado, o save do PC pode existir nas
+        # pastas comuns (Documents/Saved Games/Hades): procura pelo
+        # nome limpo antes de cair na pasta do programa.
+        clean = title
+        for label in ("(PC nativo)", "(pc nativo)", "(Port)", "(port)"):
+            clean = clean.replace(label, "").strip()
+        windows_path = str(pc_saves_root / _slug(title))
+        reason = ("jogo do celular sem versão instalada no PC: "
+                  "save sincroniza com a pasta do programa "
+                  "(pc-saves), pronto para quando instalar")
+        try:
+            from types import SimpleNamespace
+            found = discover_windows_saves(
+                SimpleNamespace(name=clean, app_id=""))
+            strong = [c for c in found if c.confidence >= 0.8]
+            if strong:
+                windows_path = strong[0].path
+                reason = ("jogo não instalado no PC, mas achei o "
+                          "save dele nas pastas do Windows: "
+                          "sincroniza direto com ele")
+        except Exception:
+            pass
         out.append(MatchedGame(
             title=title, steam_app_id=f"celular-{package}",
             android_package=package, android_name=title,
-            windows_path=str(pc_saves_root / _slug(title)),
+            windows_path=windows_path,
             android_path=candidate.get("path", ""),
             confidence=0.9, status="pronto",
-            reason=("jogo do celular sem versão instalada no PC: "
-                    "save sincroniza com a pasta do programa "
-                    "(pc-saves), pronto para quando instalar"),
+            reason=reason,
             android_files=len(candidate.get("files", []))))
     return out
 

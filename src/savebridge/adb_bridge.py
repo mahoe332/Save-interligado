@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -135,7 +136,7 @@ class AdbBridge:
     def list_remote_files(self, remote_dir: str) -> list[dict]:
         """[{rel, size}] dos arquivos de save sob remote_dir (sem mídia/logs)."""
         rc, out = self.shell(
-            f"find '{remote_dir}' -type f 2>/dev/null | head -n 500")
+            f"find {shlex.quote(remote_dir)} -type f 2>/dev/null | head -n 500")
         if rc != 0 or not out:
             return []
         files = []
@@ -149,11 +150,14 @@ class AdbBridge:
                             ".savebridge-lixeira")
                    for part in lower.split("/")):
                 continue
-            if ".savebridge-backup-" in lower or \
+            if lower.startswith("files/layouts/") or \
+                    lower.startswith("files/ftpconfig/") or \
+                    ".savebridge-backup-" in lower or \
                     lower.endswith(".savebridge-tmp"):
                 continue
             if lower.rsplit("/", 1)[-1] in (
                     "pipelines.bin", "shader_cache.bin") or \
+                    lower.rsplit("/", 1)[-1].endswith("_cache.bin") or \
                     lower.endswith(NON_SAVE_EXTS) or \
                     lower.endswith("/.nomedia") or lower == ".nomedia":
                 continue
@@ -163,11 +167,12 @@ class AdbBridge:
     def describe_package_folder(self, package: str) -> str:
         """Listagem (só nomes) da pasta do jogo, para o log detalhado
         mostrar onde o save realmente está quando não é achado."""
+        data, own, obb = (shlex.quote(p) for p in (
+            f"/sdcard/Android/data/{package}", f"/sdcard/{package}",
+            f"/sdcard/Android/obb/{package}"))
         rc, out = self.shell(
-            f"ls -la '/sdcard/Android/data/{package}' 2>&1; "
-            f"find '/sdcard/Android/data/{package}' "
-            f"'/sdcard/{package}' '/sdcard/Android/obb/{package}' "
-            f"-maxdepth 3 2>/dev/null | head -n 80")
+            f"ls -la {data} 2>&1; "
+            f"find {data} {own} {obb} -maxdepth 3 2>/dev/null | head -n 80")
         return out if rc == 0 else f"(erro {rc}: {out})"
 
     # Varredura geral e superficial: só olha os nomes das pastas de
@@ -202,7 +207,7 @@ class AdbBridge:
             needles.add(aliases[self._squash(title)])
         found: list[str] = []
         for root in self.SHALLOW_ROOTS:
-            rc, out = self.shell(f"ls -1 '{root}' 2>/dev/null")
+            rc, out = self.shell(f"ls -1 {shlex.quote(root)} 2>/dev/null")
             if rc != 0 or not out:
                 continue
             for name in out.splitlines():
@@ -223,7 +228,9 @@ class AdbBridge:
         return found
 
     def candidate_for_package(self, package: str,
-                              title: str = "") -> dict | None:
+                              title: str = "",
+                              pc_save_path: str = "",
+                              pc_save_files: list | None = None) -> dict | None:
         """Melhor pasta de save do jogo via ADB.
 
         Dois tipos de jogo no aparelho do usuário: nativo de Android
@@ -240,9 +247,55 @@ class AdbBridge:
         self.last_scan_detail = []
         for folder in self._shallow_game_folders(package, title):
             self.last_scan_detail.append(f"pasta casada: {folder}")
-            remotes = [f"{folder}/{base}" if base else folder
-                       for base in REMOTE_BASES] \
-                if folder.endswith("/" + package) else [folder]
+            # Primeiro só as subpastas com nome de save (save, saved,
+            # savedata, steamcloud, remote...): evita listar os 500+
+            # arquivos do jogo inteiro para achar meia dúzia de saves.
+            _rc, dirs = self.shell(
+                f"find {shlex.quote(folder)} -maxdepth 4 -type d "
+                "\\( -iname '*save*' -o -iname '*saved*' "
+                "-o -iname 'steamcloud' -o -iname 'remote' \\) "
+                "2>/dev/null | head -n 20")
+            save_dirs = [d.strip() for d in dirs.splitlines() if d.strip()]
+            # Mais fundo primeiro: Saved Games/Hades vale mais que
+            # Saved Games (o jogo lê de dentro da subpasta dele).
+            save_dirs.sort(key=lambda d: -d.count("/"))
+            # Filtro pelo arquivo em si: procura no celular o mesmo
+            # nome de arquivo do save do PC (Profile1.sav) e a pasta
+            # onde ele está é onde a sincronização deve ocorrer.
+            for fname in (pc_save_files or [])[:5]:
+                _rc, hits = self.shell(
+                    f"find {shlex.quote(folder)} -maxdepth 6 -type f "
+                    f"-iname {shlex.quote(fname)} 2>/dev/null | head -n 5")
+                parents = []
+                for hit in hits.splitlines():
+                    hit = hit.strip()
+                    if "/" in hit:
+                        parents.append(hit.rsplit("/", 1)[0])
+                if parents:
+                    save_dirs = parents + save_dirs
+                    break
+            # Filtro pelo caminho do PC: Documents/Saved Games/Hades
+            # no PC vira */Saved Games/Hades dentro da pasta do jogo
+            # no celular, que copia a estrutura da versão de PC.
+            if pc_save_path:
+                parts = [p for p in pc_save_path.replace("\\", "/")
+                         .split("/") if p]
+                for tail_len in (3, 2):
+                    if len(parts) < tail_len:
+                        continue
+                    tail = "/".join(parts[-tail_len:])
+                    _rc, hits = self.shell(
+                        f"find {shlex.quote(folder)} -maxdepth 6 -type d "
+                        f"-ipath {shlex.quote('*/' + tail)} 2>/dev/null")
+                    found_dirs = [d.strip() for d in hits.splitlines()
+                                  if d.strip()]
+                    if found_dirs:
+                        save_dirs = found_dirs + save_dirs
+                        break
+            remotes = save_dirs + (
+                [f"{folder}/{base}" if base else folder
+                 for base in REMOTE_BASES]
+                if folder.endswith("/" + package) else [folder])
             for remote in remotes:
                 files = self.list_remote_files(remote)
                 self.last_scan_detail.append(
@@ -252,7 +305,7 @@ class AdbBridge:
                 # dá para ler (pipelines.bin): se ele muda ao salvar
                 # no jogo, é o save compactado; se não muda, é cache.
                 _rc, listing = self.shell(
-                    f"ls -la '{remote}' 2>/dev/null")
+                    f"ls -la {shlex.quote(remote)} 2>/dev/null")
                 for line in listing.splitlines():
                     self.last_scan_detail.append(f"    {line}")
                 if not files:
@@ -264,6 +317,17 @@ class AdbBridge:
                     continue
                 remote, files = self._narrow_to_save_folder(
                     remote, files)
+                # Saved Games/Hades/* no celular x Saved Games/Hades
+                # direto no PC: se todos os saves estão numa única
+                # subpasta, ela é a pasta do save.
+                tops = {f["rel"].split("/")[0] for f in files
+                        if "/" in f["rel"]}
+                if len(tops) == 1 and all("/" in f["rel"]
+                                          for f in files):
+                    top = tops.pop()
+                    remote = remote + "/" + top
+                    files = [{"rel": f["rel"][len(top) + 1:]}
+                             for f in files]
                 return {"path": f"adb://{remote}", "confidence": 0.97,
                         "files": [{"rel": f["rel"]} for f in files]}
         return None
@@ -282,6 +346,21 @@ class AdbBridge:
                               for f in inside):
                 return remote + "/" + prefix.rstrip("/"), [
                     {"rel": f["rel"][len(prefix):]} for f in inside]
+        # Recompilado de PC: pasta do jogo inteiro, save numa subpasta
+        # conhecida (Saved Games, saves, SteamCloud, steam/remote).
+        # Sincronizar a pasta inteira traz o jogo todo e falha.
+        for marker in ("/saved games/", "/savegames/", "/savedata/",
+                       "/steamcloud/", "/steam/remote/", "/saves/"):
+            inside = [f for f in files
+                      if marker in ("/" + f["rel"].lower())]
+            if inside and len(inside) < len(files):
+                cut = ("/" + inside[0]["rel"].lower()).index(marker)
+                prefix = inside[0]["rel"][:cut + len(marker) - 2]
+                chosen = [f for f in files
+                          if f["rel"].lower().startswith(
+                              prefix.lower() + "/")]
+                return remote + "/" + prefix, [
+                    {"rel": f["rel"][len(prefix) + 1:]} for f in chosen]
         for rel in rels:
             if rel.endswith("/Save.bin") or rel.endswith("/save.bin"):
                 folder = rel.rsplit("/", 1)[0]
@@ -313,7 +392,7 @@ class AdbBridge:
             if not path:
                 continue
             _rc, stamp = self.shell(
-                f"stat -c '%y %s bytes' '{path}' 2>/dev/null")
+                f"stat -c '%y %s bytes' {shlex.quote(path)} 2>/dev/null")
             lines.append(f"{stamp.strip()}  {path}")
         return "\n".join(sorted(lines, reverse=True))
 
@@ -366,9 +445,10 @@ class AdbBridge:
         inteira no celular antes de trocar qualquer arquivo."""
         import time
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        self.shell(f"cp -r '{remote_dir}' "
-                   f"'{remote_dir}.savebridge-backup-{stamp}' 2>/dev/null; "
-                   f"mkdir -p '{remote_dir}'")
+        backup = f"{remote_dir}.savebridge-backup-{stamp}"
+        self.shell(f"cp -r {shlex.quote(remote_dir)} "
+                   f"{shlex.quote(backup)} 2>/dev/null; "
+                   f"mkdir -p {shlex.quote(remote_dir)}")
         sent = 0
         for path in sorted(local_dir.rglob("*")):
             if not path.is_file():
@@ -379,11 +459,29 @@ class AdbBridge:
                 continue
             remote = f"{remote_dir}/{rel}"
             parent = remote.rsplit("/", 1)[0]
-            self.shell(f"mkdir -p '{parent}'")
+            self.shell(f"mkdir -p {shlex.quote(parent)}")
             rc, _ = self._run("push", str(path), remote, timeout=120)
             if rc == 0:
                 sent += 1
+        self._trash_removed(local_dir, remote_dir, stamp)
         return sent
+
+    def _trash_removed(self, local_dir: Path, remote_dir: str,
+                       stamp: str) -> None:
+        """O que a sincronização tirou do espelho sai também do celular
+        (para uma lixeira), senão voltaria na próxima vez."""
+        keep = {p.relative_to(local_dir).as_posix()
+                for p in local_dir.rglob("*") if p.is_file()}
+        if not keep:
+            return
+        trash = f"{remote_dir}.savebridge-lixeira-{stamp}"
+        for entry in self.list_remote_files(remote_dir):
+            if entry["rel"] in keep:
+                continue
+            target = f"{trash}/{entry['rel']}"
+            parent = target.rsplit("/", 1)[0]
+            self.shell(f"mkdir -p {shlex.quote(parent)} && "
+                       f"mv {shlex.quote(entry['remote'])} {shlex.quote(target)}")
 
 
 def sha256_file(path: Path) -> str:

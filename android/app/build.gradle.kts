@@ -11,8 +11,8 @@ android {
         applicationId = "br.savebridge.companion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.10.0"
+        versionCode = 20
+        versionName = "1.10.7"
     }
     buildTypes {
         release {

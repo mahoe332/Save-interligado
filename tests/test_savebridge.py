@@ -1,6 +1,7 @@
 """Testes do núcleo do SaveBridge (unittest, sem dependências externas)."""
 import json
 import sys
+import shlex
 import tempfile
 import unittest
 import zipfile
@@ -44,6 +45,10 @@ def make_fake_steam(root: Path) -> Path:
     remote.mkdir(parents=True)
     (remote / "save1.dat").write_bytes(b"progresso")
     return steam
+
+from savebridge.adb_bridge import AdbBridge
+from savebridge.sync import mirror_is_complete
+from savebridge.tls import server_context
 
 
 class TestVdf(unittest.TestCase):
@@ -283,10 +288,6 @@ class TestDatabase(unittest.TestCase):
             self.assertEqual(db.get_manifest(assoc_id), {"a": {}, "b": {}})
             self.assertEqual(len(db.list_associations()), 1)
             db.close()
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestAutomatch(unittest.TestCase):
@@ -565,3 +566,86 @@ class SamePackageTwoGamesTests(unittest.TestCase):
                          "com.hades.port")
         self.assertEqual(by_title["Hades II"].status,
                          "sem_correspondencia")
+
+
+class SaveSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.a, self.b, self.k = base / "a", base / "b", base / "bk"
+        self.a.mkdir()
+        self.b.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sync(self, manifest=None, **kw):
+        return execute_sync(self.a, self.b, self.k, last_manifest=manifest, **kw)
+
+    def test_noop_sync_keeps_old_backup(self):
+        (self.a / "s.sav").write_bytes(b"novo")
+        (self.b / "s.sav").write_bytes(b"original")
+        first = self.sync(resolve_conflicts="android", force_side="android")
+        for _ in range(3):
+            again = self.sync(first.new_manifest)
+            self.assertEqual(again.backups, [])
+
+    def test_force_side_leaves_no_mixture(self):
+        (self.a / "s.sav").write_bytes(b"cel")
+        (self.b / "s.sav").write_bytes(b"pc")
+        (self.b / "persistent").write_bytes(b"pc")
+        (self.b / "config.ini").write_bytes(b"tela")
+        result = self.sync(resolve_conflicts="android", force_side="android")
+        self.assertFalse((self.b / "persistent").exists())
+        self.assertTrue((self.b / "config.ini").exists())  # não é save
+        self.assertTrue(list(self.k.rglob("persistent")))  # no backup
+        self.sync(result.new_manifest)
+        self.assertFalse((self.a / "persistent").exists())
+
+    def test_force_empty_side_changes_nothing(self):
+        (self.b / "s.sav").write_bytes(b"pc")
+        result = self.sync(force_side="android")
+        self.assertTrue(result.errors)
+        self.assertTrue((self.b / "s.sav").exists())
+
+    def test_incomplete_mirror_is_refused(self):
+        self.assertFalse(mirror_is_complete(self.a, 0))
+        (self.a / "slot1.sav").write_bytes(b"x")
+        self.assertFalse(mirror_is_complete(self.a, 2))
+        self.assertTrue(mirror_is_complete(self.a, 1))
+
+
+class AdbQuotingTests(unittest.TestCase):
+    def test_apostrophe_and_trash(self):
+        commands = []
+        folder = "/sdcard/Assassin's Creed"
+
+        class Fake(AdbBridge):
+            def shell(self, command, timeout=60):
+                commands.append(command)
+                if command.startswith("find "):
+                    return 0, f"{folder}/a.sav\n{folder}/velho.sav"
+                return 0, ""
+
+            def _run(self, *args, timeout=60):
+                return 0, ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.sav").write_bytes(b"x")
+            Fake(Path("adb")).push_folder(Path(tmp), folder)
+        for command in commands:
+            shlex.split(command)  # aspas sempre fechadas
+        moves = [shlex.split(c) for c in commands if " mv " in c]
+        self.assertEqual(len(moves), 1)
+        self.assertIn(f"{folder}/velho.sav", moves[0])
+
+
+class TlsDependencyTests(unittest.TestCase):
+    def test_server_context_is_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _context, fingerprint = server_context(Path(tmp))
+            self.assertEqual(len(fingerprint), 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

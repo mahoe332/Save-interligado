@@ -97,6 +97,7 @@ class SaveBridgeServer:
         self._pair_tokens: dict[str, str] = {}
         self.jobs: list[dict] = []
         self.job_results: dict[str, dict] = {}
+        self.last_summary: dict = {}
         self.sync_requested = False
         self.steam_titles: list[str] = []
         self.events: list[str] = []  # para o log detalhado (sem tokens)
@@ -285,6 +286,9 @@ def _make_handler(server: SaveBridgeServer):
             if not self._authed():
                 server._event(f"acesso recusado (não pareado): GET {parsed.path}")
                 return self._send_json(401, {"error": "não pareado"})
+            if parsed.path == "/sync-summary":
+                return self._send_json(200, server.last_summary or
+                                       {"status": "sem resultado ainda"})
             if parsed.path == "/steam-games":
                 return self._send_json(
                     200, {"games": server.steam_titles})

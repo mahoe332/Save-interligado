@@ -21,6 +21,16 @@ from .discovery import sanitize_relative_path
 
 MAX_FILE_SIZE = 512 * 1024 * 1024  # save maior que isso é suspeito; aborta
 
+# Só isto é removido do lado perdedor sem histórico de sincronização. A
+# pasta do PC pode ter outros arquivos (config, dados do jogo): ficam.
+FORCE_DELETE_EXTS = (".sav", ".save", ".sjson", ".slot", ".profile")
+
+
+def _belongs_to_save(rel: str, last_manifest: dict) -> bool:
+    name = rel.rsplit("/", 1)[-1].lower()
+    return (name == "persistent" or name.endswith(FORCE_DELETE_EXTS)
+            or any(rel in last_manifest.get(k, {}) for k in ("a", "b")))
+
 
 @dataclass
 class FileEntry:
@@ -178,6 +188,10 @@ def execute_sync(android_dir: str | Path, windows_dir: str | Path,
     android_dir, windows_dir = Path(android_dir), Path(windows_dir)
     a, b = scan_tree(android_dir), scan_tree(windows_dir)
     plan = plan_sync(a, b, last_manifest or {}, direction)
+    if not a or not b:
+        # Um lado vazio (pasta nova, pc-saves de outra extração) não
+        # apaga o save do outro: só recebe a cópia.
+        plan.deletes = []
     result = SyncResult(plan=plan, dry_run=dry_run)
     if dry_run:
         return result
@@ -187,9 +201,17 @@ def execute_sync(android_dir: str | Path, windows_dir: str | Path,
         # arquivos dos dois lados (ex.: saves do celular com o
         # persistent do PC) pode deixar o save "corrompido" no jogo.
         side = "a" if force_side == "android" else "b"
-        source = a if side == "a" else b
-        plan.copies = [(rel, side) for rel in sorted(source)]
-        plan.deletes = []
+        source, dest = (a, b) if side == "a" else (b, a)
+        other = "b" if side == "a" else "a"
+        if not source:
+            plan.copies, plan.deletes, plan.conflicts = [], [], []
+            result.errors.append("o lado escolhido não tem arquivos de "
+                                 "save; nada foi alterado.")
+            return result
+        plan.copies = [(rel, side) for rel in sorted(source)
+                       if rel not in dest or dest[rel].sha256 != source[rel].sha256]
+        plan.deletes = [(rel, other) for rel in sorted(set(dest) - set(source))
+                        if _belongs_to_save(rel, last_manifest or {})]
         plan.conflicts = []
     copies = list(plan.copies)
     if resolve_conflicts in ("android", "windows"):
@@ -207,7 +229,10 @@ def execute_sync(android_dir: str | Path, windows_dir: str | Path,
     # programa no PC.
     slug = "".join(c if c.isalnum() or c in "-_" else "-"
                    for c in game_label).strip("-") or "jogo"
-    for root, side in ((android_dir, "mobile"), (windows_dir, "pc")):
+    # Sem nada a escrever não há cópia: senão, sincronizações repetidas
+    # empurrariam para fora (retenção) o backup do save substituído.
+    sides = ((android_dir, "mobile"), (windows_dir, "pc"))
+    for root, side in sides if (copies or plan.deletes) else ():
         backup = make_backup(root, Path(backup_base) / side / slug,
                              "save")
         if backup:
@@ -239,6 +264,13 @@ def execute_sync(android_dir: str | Path, windows_dir: str | Path,
     result.new_manifest = {"a": manifest_of(scan_tree(android_dir)),
                            "b": manifest_of(scan_tree(windows_dir))}
     return result
+
+
+def mirror_is_complete(mirror: str | Path, expected: int) -> bool:
+    """O celular entregou pelo menos os arquivos que a varredura viu?
+    Espelho incompleto pareceria "apagado no celular" e apagaria no PC."""
+    received = len(scan_tree(mirror))
+    return received > 0 and received >= expected
 
 
 def prune_backups(backup_base: str | Path, keep: int = 15) -> int:

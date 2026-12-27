@@ -7,7 +7,7 @@ name = "savebridge"
 version = "1.0.0"
 description = "Sincroniza saves entre APKs Android recompilados e a Steam (Windows)"
 requires-python = ">=3.11"
-dependencies = ["PySide6-Essentials==6.8.3"]
+dependencies = ["PySide6-Essentials==6.8.3", "cryptography==51.0.1"]
 
 [project.scripts]
 savebridge = "savebridge.__main__:main"

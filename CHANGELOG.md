@@ -1,5 +1,90 @@
 # Changelog
 
+## 1.11.14 + app 1.10.7 — PC confirma que está sincronizando
+
+- Ao começar, o PC publica "rodando"; o celular mostra que o PC
+  confirmou e está trabalhando, em vez de só "sincronizando".
+
+## 1.11.13 — filtro pelo arquivo de save
+
+- Procura no celular o mesmo nome de arquivo do save do PC
+  (Profile1.sav): a pasta onde ele está é o destino da
+  sincronização, antes de qualquer filtro por pasta.
+
+## 1.11.12 + app 1.10.6 — subpasta do jogo e vibração registrada
+
+- Pasta de save mais funda primeiro (Saved Games/Hades, onde o
+  jogo lê), sujeira files/layouts fora da sincronização.
+- App vibra em padrão repetido via VibratorManager e registra no
+  log se o aparelho tem vibrador ou se falhou.
+
+## 1.11.11 + app 1.10.5 — correções da rodada do Hades
+
+- Pasta do save no celular estreita para a subpasta única
+  (Saved Games/Hades), alinhando com a pasta do PC.
+- Lado vazio nunca apaga o save do outro (Saint Seiya).
+- Cache etc2 não trava mais a transferência (FighterZ, 2 min).
+- Trazer/devolver save roda fora da thread da tela: o programa
+  não trava mais durante a sincronização.
+- App: vibração mais forte e janela de resultado sucesso/fracasso.
+
+## 1.11.10 — save do PC mesmo sem jogo instalado
+
+- Hades não está instalado no PC (só o Hades II), então caía em
+  pc-saves. Agora jogo só do celular procura primeiro o save nas
+  pastas comuns do Windows pelo nome limpo
+  (Documents/Saved Games/Hades) e sincroniza direto com ele.
+
+## 1.11.9 + app 1.10.3 — resultado no celular
+
+- PC publica o resumo da sincronização; o app aguarda e mostra
+  sucesso/fracasso na tela, com vibração diferente para cada um.
+  App 1.10.2 já tinha feedback tátil no botão.
+
+## 1.11.8 — "Hades (PC nativo)" casa com o Hades da Steam
+
+- Título de uma palavra com enfeite de port não casava e o jogo
+  caía em pc-saves, sincronizando celular->pasta vazia. Agora casa
+  com a Steam e o save do PC é o lado que vale.
+
+## 1.11.7 — caminho do save no PC como filtro
+
+- Para jogo PC nativo, o fim do caminho do save no PC
+  (Documents/Saved Games/Hades) procura a mesma estrutura dentro
+  da pasta do jogo no celular, antes do filtro por nome de save.
+
+## 1.11.6 — reconecta ADB antes de trazer o save
+
+- O estreitamento funcionou (Hades em user/Documents/Saved Games,
+  Saint Seiya em files/saves), mas o pull voltava vazio: a conexão
+  ADB caía entre a varredura e o clique. Agora reconecta antes de
+  trazer e tenta de novo se a listagem vier vazia.
+
+## 1.11.5 — filtro por pasta com nome de save
+
+- Dentro da pasta do jogo, a varredura procura primeiro subpastas
+  com save/saved/steamcloud/remote no nome e só lista dentro
+  delas, em vez de enumerar o jogo inteiro.
+
+## 1.11.4 — save dentro da pasta do jogo recompilado
+
+- O log do teste mostrou a varredura apontando para a pasta do
+  jogo inteiro (Hades_PC com 500 arquivos) e a transferência
+  falhando. Agora ela estreita para a subpasta de save conhecida
+  (Saved Games, saves, SteamCloud, steam/remote) e cache não
+  conta nem viaja.
+
+## 1.11.3 — proteção dos saves e da rede (app 1.10.1)
+
+- Sincronização sem mudanças não cria backup (não empurra mais para fora
+  o backup do save substituído).
+- Envio incompleto do celular não sincroniza.
+- Escolher um lado remove do outro os saves que sobraram (com backup).
+- App fixa a identificação do PC no pareamento ("Esquecer este PC" para
+  trocar) e só aceita pastas que ele mesmo achou.
+- `cryptography` nas dependências (HTTPS ligado na instalação pelo código).
+- Comandos ADB aceitam nomes com apóstrofo.
+
 ## 1.11.2 — no máximo 3 backups por jogo
 
 - Backup dos dois lados continua antes de qualquer substituição,

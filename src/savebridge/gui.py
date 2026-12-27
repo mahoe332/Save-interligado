@@ -29,7 +29,7 @@ from .discovery import discover_windows_saves
 from .lan import DEFAULT_PORT, SaveBridgeServer
 from .profiles import GameProfile, load_v03_profiles, suggest_matches
 from .steam import games_to_csv, games_to_json, is_game_running, scan_steam
-from .sync import execute_sync, restore_backup
+from .sync import execute_sync, mirror_is_complete, restore_backup
 
 _VENDOR = Path(__file__).resolve().parents[1] / "vendor"
 if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
@@ -389,6 +389,13 @@ class MainWindow(QMainWindow):
         worker.done.connect(finished)
         worker.start()
 
+    def _pairing_code_hint(self) -> str:
+        if not self.server.fingerprint:
+            return ""
+        from .tls import short_fingerprint
+        return ("\n\nConfira se o celular mostra o código "
+                f"{short_fingerprint(self.server.fingerprint)}.")
+
     def check_phone(self):
         if self.server is None:
             return
@@ -399,7 +406,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self, "Parear celular",
                 f"O aparelho “{req['device_name']}” quer parear com este PC. "
-                "É o seu celular?")
+                "É o seu celular?" + self._pairing_code_hint())
             if answer == QMessageBox.Yes:
                 self.server.approve_pairing(req["request_id"])
                 self.log(f"Celular pareado: {req['device_name']}")
@@ -544,8 +551,21 @@ class MainWindow(QMainWindow):
                 title = next((m.title for m in self.matches
                               if m.android_package == app["package"]),
                              app.get("name", ""))
+                pc_hint = next((m.windows_path for m in self.matches
+                                if m.android_package == app["package"]
+                                and m.windows_path), "")
+                pc_files = []
+                if pc_hint:
+                    from pathlib import Path as _P
+                    hint_dir = _P(pc_hint)
+                    if hint_dir.is_dir():
+                        pc_files = [f.name for f in hint_dir.iterdir()
+                                    if f.is_file() and f.suffix.lower()
+                                    in (".sav", ".save", ".sjson",
+                                        ".bin", ".dat", ".profile")]
                 candidate = self.adb.candidate_for_package(
-                    app["package"], title)
+                    app["package"], title, pc_save_path=pc_hint,
+                    pc_save_files=pc_files)
                 self._adb_candidate_cache[app["package"]] = candidate
                 for line in getattr(self.adb, "last_scan_detail", []):
                     self.log_detail(f"varredura {app['package']}: {line}")
@@ -770,7 +790,21 @@ class MainWindow(QMainWindow):
             mirror.mkdir(parents=True, exist_ok=True)
             if match.android_path.startswith("adb://"):
                 remote = match.android_path[len("adb://"):]
-                sent = self.adb.pull_folder(remote, mirror)
+                # A conexão ADB pode ter caído entre a varredura e o
+                # clique: reconecta antes de trazer, senão a listagem
+                # volta vazia e parece save incompleto.
+                if not self.adb.serial:
+                    self.adb.use_first_device() or self.adb.auto_connect()
+                sent = self._run_bg(self.adb.pull_folder, remote, mirror)
+                if sent == 0 and match.android_files:
+                    self.log_detail(
+                        f"{match.title}: listagem vazia no pull "
+                        f"(serial={self.adb.serial}); reconectando e "
+                        "tentando de novo.")
+                    self.adb.serial = ""
+                    if self.adb.auto_connect() or \
+                            self.adb.use_first_device():
+                        sent = self._run_bg(self.adb.pull_folder, remote, mirror)
                 self.log(f"{match.title}: {sent} arquivo(s) trazidos "
                          "do celular pelo ADB.")
                 for err in self.adb.last_pull_errors:
@@ -797,6 +831,31 @@ class MainWindow(QMainWindow):
         self.big_sync_btn.setEnabled(False)
         self.log(f"Sincronizando {len(ready)} jogo(s): pedindo os saves "
                  "ao celular…")
+        if self.server is not None:
+            import time as _t
+            self.server.last_summary = {
+                "status": "rodando",
+                "summary": f"Sincronizando {len(ready)} jogo(s)…",
+                "at": int(_t.time())}
+
+    def _run_bg(self, fn, *args):
+        """Roda fn fora da thread da tela, mantendo a janela viva."""
+        import threading
+        box = {}
+        def work():
+            try:
+                box["result"] = fn(*args)
+            except Exception as exc:  # noqa: BLE001
+                box["error"] = exc
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        from PySide6.QtWidgets import QApplication
+        while t.is_alive():
+            QApplication.processEvents()
+            t.join(0.05)
+        if "error" in box:
+            raise box["error"]
+        return box.get("result")
 
     def _game_running(self, match) -> bool:
         """O jogo está aberto no PC? Só conta processo de verdade com
@@ -919,6 +978,10 @@ class MainWindow(QMainWindow):
             results[title] = f"✗ não sincronizou ({stamp})"
         self.db.set_setting("last_sync_results", _json.dumps(results))
         if self.server is not None:
+            import time as _t
+            self.server.last_summary = {
+                "ok": bool(ok_titles) and not failed,
+                "summary": summary, "at": int(_t.time())}
             self._fill_phone_games(self.server.android_apps)
         self.log("Resumo da sincronização:\n" + summary)
         self._sync_job = None
@@ -949,6 +1012,12 @@ class MainWindow(QMainWindow):
             failed_ids = {appid for appid, jid in job["job_ids"].items()
                           if not self.server.job_results.get(
                               jid, {}).get("ok", True)}
+            failed_ids |= {
+                m.steam_app_id for m in job["ready"]
+                if not m.android_path.startswith("adb://")
+                and not mirror_is_complete(
+                    self.data_dir / "android-mirror" / m.steam_app_id,
+                    m.android_files)}
             job["failed"] = [m.title for m in job["ready"]
                              if m.steam_app_id in failed_ids]
             if failed_ids:
@@ -1069,7 +1138,7 @@ class MainWindow(QMainWindow):
                               m.steam_app_id)
                     local_count = sum(1 for f in mirror.rglob("*")
                                       if f.is_file())
-                    sent = self.adb.push_folder(mirror, remote)
+                    sent = self._run_bg(self.adb.push_folder, mirror, remote)
                     self.log(f"{m.title}: {sent} de {local_count} "
                              "arquivo(s) devolvidos ao celular pelo ADB "
                              "(com cópia de segurança da pasta lá).")

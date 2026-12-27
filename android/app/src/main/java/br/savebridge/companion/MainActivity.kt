@@ -115,7 +115,12 @@ class MainActivity : Activity() {
                 intArrayOf(0xFF16A34A.toInt(), 0xFF22C55E.toInt())).apply {
                 cornerRadius = 48f
             }
-            setOnClickListener { requestSync() }
+            setOnClickListener {
+                // Feedback tátil: vibra ao apertar, para saber que
+                // o toque registrou mesmo sem olhar a tela.
+                vibrate(200)
+                requestSync()
+            }
         }, 40))
         permissionButton = Button(this).apply {
             text = "Permitir acesso aos arquivos (só uma vez)"
@@ -146,6 +151,18 @@ class MainActivity : Activity() {
             setTextColor(0xFFE8EEFC.toInt())
             background = secondaryButtonBackground()
             setOnClickListener { thread { connectAndReport() } }
+        }))
+        layout.addView(spaced(Button(this).apply {
+            text = "Esquecer este PC"
+            setTextColor(0xFFE8EEFC.toInt())
+            background = secondaryButtonBackground()
+            setOnClickListener {
+                pcAddress = null
+                prefs.edit().remove("token").remove("fingerprint")
+                    .remove("address").apply()
+                log("PC esquecido. Vou procurar e parear de novo.")
+                thread { connectAndReport() }
+            }
         }))
         layout.addView(spaced(Button(this).apply {
             text = "Copiar informações para enviar"
@@ -245,7 +262,9 @@ class MainActivity : Activity() {
     }
 
     // -- achar o PC sozinho ---------------------------------------------------
-    private fun discoverPc(): String? {
+    private class Found(val address: String, val fingerprint: String?)
+
+    private fun discoverPc(): Found? {
         return try {
             DatagramSocket().use { socket ->
                 socket.broadcast = true
@@ -258,13 +277,10 @@ class MainActivity : Activity() {
                 val reply = DatagramPacket(buffer, buffer.size)
                 socket.receive(reply)
                 val json = JSONObject(String(reply.data, 0, reply.length))
-                if (json.optBoolean("tls")) {
-                    pcFingerprint = json.optString("fingerprint")
-                        .ifEmpty { null }
-                } else {
-                    pcFingerprint = null
-                }
-                "${reply.address.hostAddress}:${json.getInt("port")}"
+                val fingerprint = if (json.optBoolean("tls"))
+                    json.optString("fingerprint").ifEmpty { null } else null
+                Found("${reply.address.hostAddress}:${json.getInt("port")}",
+                    fingerprint)
             }
         } catch (e: Exception) {
             null
@@ -282,7 +298,20 @@ class MainActivity : Activity() {
     }
 
     private fun connectAndReportInner() {
-        val found = discoverPc() ?: prefs.getString("address", null)
+        val discovered = discoverPc()
+        val paired = prefs.getString("token", null) != null
+        val pinned = prefs.getString("fingerprint", null)
+        // Depois de pareado, a impressão digital não muda sozinha: outro
+        // aparelho na rede poderia responder no lugar do PC.
+        if (discovered != null && paired &&
+            !discovered.fingerprint.equals(pinned, ignoreCase = true)) {
+            pcAddress = null
+            setStatus("⚠ O PC que respondeu não é o pareado. Se você " +
+                "reinstalou o SaveBridge no PC, toque em “Esquecer este PC”.")
+            log("Recusei a conexão: a identificação do PC mudou.")
+            return
+        }
+        val found = discovered?.address ?: prefs.getString("address", null)
         if (found == null) {
             setStatus("⚠ Não achei o PC. Abra o SaveBridge no PC, na " +
                 "mesma rede Wi-Fi, e toque em “Procurar o PC de novo”.")
@@ -290,12 +319,10 @@ class MainActivity : Activity() {
                 "rede Wi-Fi, e toque em “Procurar o PC de novo”.")
             return
         }
+        pcFingerprint = if (paired) pinned
+            else if (discovered != null) discovered.fingerprint else pinned
         pcAddress = found
-        if (pcFingerprint == null) {
-            pcFingerprint = prefs.getString("fingerprint", null)
-        }
-        prefs.edit().putString("address", found)
-            .putString("fingerprint", pcFingerprint).apply()
+        prefs.edit().putString("address", found).apply()
         log("PC encontrado: $found" +
             (pcFingerprint?.let {
                 " (conversa criptografada, impressão " +
@@ -324,8 +351,11 @@ class MainActivity : Activity() {
             return false
         }
         val requestId = JSONObject(String(data)).getString("request_id")
+        val shortCode = pcFingerprint?.take(16)?.uppercase()?.chunked(4)
+            ?.joinToString(" ")
         setStatus("👉 Confirme no PC: aperte “Sim” na janela que " +
-            "apareceu lá. Só é pedido uma vez.")
+            "apareceu lá. Só é pedido uma vez." +
+            (shortCode?.let { "\nCódigo: $it" } ?: ""))
         log("Confirme o pareamento na janela do SaveBridge no PC…")
         repeat(60) {
             Thread.sleep(2000)
@@ -335,7 +365,8 @@ class MainActivity : Activity() {
                 authenticated = false)
             if (resultCode == 200) {
                 val token = JSONObject(String(resultData)).getString("token")
-                prefs.edit().putString("token", token).apply()
+                prefs.edit().putString("token", token)
+                    .putString("fingerprint", pcFingerprint).apply()
                 log("Pareado com o PC. Isso só é pedido uma vez.")
                 return true
             }
@@ -521,7 +552,22 @@ class MainActivity : Activity() {
                 .put("save_candidates", candidates))
         }
         attachSafCandidates(apps)
+        rememberSaveFolders(apps)
         return apps
+    }
+
+    private fun allowedFolders(): Set<String> =
+        prefs.getStringSet("allowed_paths", emptySet()) ?: emptySet()
+
+    private fun rememberSaveFolders(apps: JSONArray) {
+        val paths = allowedFolders().toMutableSet()
+        for (i in 0 until apps.length()) {
+            val list = apps.getJSONObject(i).getJSONArray("save_candidates")
+            for (j in 0 until list.length()) {
+                paths.add(list.getJSONObject(j).getString("path"))
+            }
+        }
+        prefs.edit().putStringSet("allowed_paths", paths).apply()
     }
 
     private fun isNonSaveFile(name: String): Boolean {
@@ -579,7 +625,7 @@ class MainActivity : Activity() {
             .put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
             .put("android_version", Build.VERSION.RELEASE ?: "?")
             .put("sdk", Build.VERSION.SDK_INT)
-            .put("app_version", "1.10.0")
+            .put("app_version", "1.10.7")
             .put("external_root",
                 Environment.getExternalStorageDirectory().absolutePath)
             .put("all_files_access", hasAllFilesAccess())
@@ -602,13 +648,77 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun vibrate(ms: Long) {
+        try {
+            val v = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(
+                    android.content.Context.VIBRATOR_MANAGER_SERVICE)
+                    as android.os.VibratorManager).defaultVibrator
+            } else {
+                getSystemService(
+                    android.content.Context.VIBRATOR_SERVICE)
+                    as android.os.Vibrator
+            }
+            // Padrão repetido: alguns aparelhos ignoram pulso único
+            // curto de app sem foco de áudio.
+            v.vibrate(android.os.VibrationEffect.createWaveform(
+                longArrayOf(0, ms, 80, ms), intArrayOf(0, 255, 0, 255),
+                -1))
+            log("Vibração pedida (${ms}ms, tem vibrador: " +
+                "${v.hasVibrator()}).")
+        } catch (e: Exception) {
+            log("Vibração falhou: ${e.message}")
+        }
+    }
+
     private fun requestSync() = thread {
         try {
             if (pcAddress == null) connectAndReport()
             reportToPc()
             val (code, _) = request("POST", "/sync-request", ByteArray(0))
-            log(if (code == 200) "Sincronização pedida ao PC…"
-                else "Não consegui pedir a sincronização ($code).")
+            if (code != 200) {
+                setStatus("✗ Não consegui pedir a sincronização ($code).")
+                return@thread
+            }
+            setStatus("Sincronizando… aguardando o resultado do PC.")
+            val askedAt = System.currentTimeMillis() / 1000
+            var shown = false
+            for (i in 0 until 90) {
+                Thread.sleep(2000)
+                try {
+                    val (c2, body) = request("GET", "/sync-summary", null)
+                    if (c2 != 200) continue
+                    val json = org.json.JSONObject(String(body))
+                    val at = json.optLong("at", 0)
+                    if (json.optString("status", "") == "rodando") {
+                        setStatus("⏳ " + json.optString("summary",
+                            "Sincronizando…") +
+                            "\nO PC confirmou e está trabalhando.")
+                        continue
+                    }
+                    if (at < askedAt - 5) continue
+                    val ok = json.optBoolean("ok", false)
+                    val summary = json.optString("summary", "")
+                    val head = if (ok) "✓ Sincronização deu certo!\n"
+                               else "✗ A sincronização não deu certo.\n"
+                    val msg = head + summary
+                    setStatus(msg)
+                    runOnUiThread {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle(if (ok) "✓ Deu certo"
+                                      else "✗ Não deu certo")
+                            .setMessage(summary)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    vibrate(if (ok) 250 else 500)
+                    shown = true
+                    break
+                } catch (e: Exception) { /* tenta de novo */ }
+            }
+            if (!shown) setStatus(
+                "Pedi a sincronização, mas o PC não respondeu o " +
+                "resultado. Confira a tela do PC.")
         } catch (e: Exception) {
             log("Erro: ${e.message}")
         }
@@ -837,6 +947,10 @@ class MainActivity : Activity() {
         val jobId = job.getString("job_id")
         val title = job.optString("title", "jogo")
         try {
+            // O PC só escolhe entre pastas que este app achou sozinho.
+            if (job.getString("android_path") !in allowedFolders()) {
+                throw SecurityException("pasta não reconhecida pelo app")
+            }
             when (job.getString("type")) {
                 "upload" -> {
                     val androidPath = job.getString("android_path")
@@ -844,6 +958,7 @@ class MainActivity : Activity() {
                         val tree = Uri.parse(androidPath)
                         val mirror = job.getString("mirror")
                         var sent = 0
+                        var failed = 0
                         for ((rel, entry) in safWalk(tree)) {
                             val data = safRead(tree, entry)
                             val (code, _) = request(
@@ -851,16 +966,18 @@ class MainActivity : Activity() {
                                     "$mirror/$rel", "UTF-8"),
                                 data, "application/octet-stream",
                                 mapOf("X-Sha256" to sha256(data)))
-                            if (code == 200) sent++
+                            if (code == 200) sent++ else failed++
                         }
                         log("$title: $sent arquivo(s) enviados ao PC " +
-                            "(pasta autorizada).")
-                        jobResult(jobId, true, "$sent arquivos enviados")
+                            "(pasta autorizada), $failed falha(s).")
+                        jobResult(jobId, failed == 0,
+                            "$sent arquivos enviados, $failed falhas")
                         return
                     }
                     val folder = File(androidPath)
                     val mirror = job.getString("mirror")
                     var sent = 0
+                    var failed = 0
                     folder.walkTopDown()
                         .onEnter { dir ->
                             dir.name.lowercase() !in setOf(
@@ -879,10 +996,12 @@ class MainActivity : Activity() {
                                     "$mirror/$rel", "UTF-8"),
                                 data, "application/octet-stream",
                                 mapOf("X-Sha256" to sha256(data)))
-                            if (code == 200) sent++
+                            if (code == 200) sent++ else failed++
                         }
-                    log("$title: $sent arquivo(s) enviados ao PC.")
-                    jobResult(jobId, true, "$sent arquivos enviados")
+                    log("$title: $sent arquivo(s) enviados ao PC, " +
+                        "$failed falha(s).")
+                    jobResult(jobId, failed == 0,
+                        "$sent arquivos enviados, $failed falhas")
                 }
                 "download" -> {
                     val androidPath = job.getString("android_path")
@@ -898,6 +1017,7 @@ class MainActivity : Activity() {
                         val files = JSONObject(String(data))
                             .getJSONArray("files")
                         var received = 0
+                        var failed = 0
                         for (i in 0 until files.length()) {
                             val entry = files.getJSONObject(i)
                             val rel = entry.getString("rel")
@@ -910,16 +1030,18 @@ class MainActivity : Activity() {
                             val (dlCode, bytes) = request(
                                 "GET", "/download?path=" +
                                     URLEncoder.encode("$mirror/$rel", "UTF-8"))
-                            if (dlCode != 200) continue
-                            if (sha256(bytes) != entry.getString("sha256")) {
+                            if (dlCode != 200 ||
+                                sha256(bytes) != entry.getString("sha256")) {
+                                failed++
                                 continue
                             }
                             safWriteFile(tree, rel, bytes)
                             received++
                         }
                         log("$title: $received arquivo(s) recebidos do PC " +
-                            "(pasta autorizada).")
-                        jobResult(jobId, true, "$received arquivos recebidos")
+                            "(pasta autorizada), $failed falha(s).")
+                        jobResult(jobId, failed == 0,
+                            "$received arquivos recebidos, $failed falhas")
                         return
                     }
                     val folder = File(androidPath)
@@ -928,7 +1050,11 @@ class MainActivity : Activity() {
                         "GET", "/files?path=" + URLEncoder.encode(mirror, "UTF-8"))
                     if (code != 200) throw IllegalStateException("PC recusou ($code)")
                     val files = JSONObject(String(data)).getJSONArray("files")
+                    if (files.length() == 0) {
+                        throw IllegalStateException("o PC mandou lista vazia")
+                    }
                     var received = 0
+                    var failed = 0
                     for (i in 0 until files.length()) {
                         val entry = files.getJSONObject(i)
                         val rel = entry.getString("rel")
@@ -941,8 +1067,11 @@ class MainActivity : Activity() {
                         val (dlCode, bytes) = request(
                             "GET", "/download?path=" + URLEncoder.encode(
                                 "$mirror/$rel", "UTF-8"))
-                        if (dlCode != 200) continue
-                        if (sha256(bytes) != entry.getString("sha256")) continue
+                        if (dlCode != 200 ||
+                            sha256(bytes) != entry.getString("sha256")) {
+                            failed++
+                            continue
+                        }
                         if (target.isFile) {  // backup antes de sobrescrever
                             val backup = File(target.parentFile,
                                 target.name + ".savebridge-backup-" +
@@ -971,10 +1100,12 @@ class MainActivity : Activity() {
                         .map { files.getJSONObject(it).getString("rel") }
                         .toSet()
                     var moved = 0
-                    if (folder.isDirectory) {
+                    if (failed == 0 && folder.isDirectory) {
                         folder.walkTopDown()
                             .onEnter { dir ->
-                                dir.name.lowercase() != ".savebridge-lixeira"
+                                dir.name.lowercase() !in setOf(
+                                    "cache", "code_cache", "no_backup",
+                                    ".savebridge-lixeira")
                             }
                             .filter { it.isFile &&
                                 !it.name.contains(".savebridge-backup-") &&
@@ -999,7 +1130,8 @@ class MainActivity : Activity() {
                     log("$title: $received arquivo(s) recebidos do PC" +
                         if (moved > 0) ", $moved movido(s) para a lixeira " +
                             "do SaveBridge." else ".")
-                    jobResult(jobId, true, "$received arquivos recebidos")
+                    jobResult(jobId, failed == 0,
+                        "$received arquivos recebidos, $failed falhas")
                 }
             }
         } catch (e: Exception) {

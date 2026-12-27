@@ -1,9 +1,9 @@
 # Protocolo LAN do SaveBridge
 
-Transporte HTTP na rede local (porta padrão **8765**), sem cloud.
-HTTPS é suportado no servidor Python passando um `ssl_context` com
-certificado próprio; o padrão é HTTP + token porque a rede é local e o
-token é revogável — **não exponha a porta para a internet**.
+Transporte na rede local (porta padrão **8765**), sem cloud. A interface
+usa HTTPS com certificado próprio do PC, e o app fixa a impressão digital
+no pareamento. Sem certificado (e no comando `serve`), cai para HTTP +
+token — **não exponha a porta para a internet**.
 
 ## Pareamento
 
