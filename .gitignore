@@ -1,18 +1,10 @@
 __pycache__/
 *.pyc
-.venv/
-dist/
-build/
-*.spec
-android/.gradle/
-android/app/build/
-android/local.properties
-*.db
 backups/
-android-mirror/
-android/gradle.properties
-
-# Binários do ADB: vão no zip pronto, não no repositório
+manifestos/
+.espelho/
+savebridge.json
+android_apps.json
 tools/adb.exe
 tools/AdbWinApi.dll
 tools/AdbWinUsbApi.dll

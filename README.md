@@ -1,107 +1,53 @@
-# SaveBridge
+# SaveBridge novo
 
-Sincroniza os arquivos de progresso (saves) de jogos executados em APKs
-Android recompilados (ports/recompilações, inclusive com origem em ROM) com
-a versão correspondente do mesmo jogo na **Steam para Windows**.
+Ele encontra a pasta do jogo no Android, encontra onde fica o save
+no PC e sincroniza os dois. Recomeço do zero, dividido nas seis
+partes combinadas, um módulo por parte:
 
-> Um APK baseado em ROM pode ser suportado se o mesmo jogo tiver versão
-> Steam e houver compatibilidade de dados ou conversão segura. Jogos sem
-> versão Steam, consolas, emuladores como finalidade própria e outras
-> lojas estão fora do âmbito.
+| Parte | Módulo | O que faz |
+|---|---|---|
+| 1 | `savebridge/jogos.py` | Pesquisa pelas pastas de jogos dos dois lados: no PC, subpastas de `D:\SteamLibrary\steamapps\common`, `D:\Games` e `C:\Program Files (x86)\Steam\steamapps\common` (+ bibliotecas Steam e manifestos locais, sem login); no Android, pastas em `/sdcard`/`Download`/`Documents`/`Games` + pacotes de jogo/recompilado. App comum não entra na lista nem no log. Jogo nos dois lados casa pelo nome de pasta limpo/sigla e segue para o save; só num lado aparece como só-PC/só-Android e pula. |
+| 2 | `savebridge/save_pc.py` | Save no PC: Steam `userdata/<conta>/<appid>/remote`, `Documents/Saved Games`, `Documents/My Games`, AppData e subpasta de save dentro da pasta do jogo. Raiz do jogo e pasta repetida (`Hades/Hades`) nunca são o save. |
+| 3 | `savebridge/save_android.py` | Pasta base com nome/sigla do jogo no Android, depois o arquivo com o mesmo nome do save do PC dentro dela. Pasta com mais de 60 arquivos nunca é save. |
+| 4 | `savebridge/substituir.py` | Fluxo em 4 passos, um de cada vez: 1) pergunta qual save vale (Android ou PC, com recomendação); 2) backup dentro da pasta de save de destino; 3) apaga o conteúdo do destino (menos os backups); 4) cola os arquivos do save escolhido. Nunca pasta dentro de pasta; hash conferido no fim. |
+| 5 | `savebridge/atualizado.py` | Qual save parece mais atualizado: peso dos arquivos + quantidade + última modificação. Vira a recomendação da pergunta do passo 1; quem decide é sempre o usuário. |
+| 6 | `savebridge/backup.py` | Backup dentro da pasta de save de destino (`backup-AAAAMMDD-HHMMSS`), no máximo 3 ali dentro, apagando o mais velho; pasta de backup nunca é save nem é apagada na limpeza. |
 
-## O que já funciona (v1.11.14 — automático)
+`savebridge/gui.py` é a interface simples: lista de jogos com
+estado, botão **SINCRONIZAR**, linha de estado e log copiável.
+Varredura e sincronização rodam fora da thread da janela.
+`savebridge/adb.py` é só o transporte ADB usado pelas partes 1, 3 e 4.
 
-- **Scanner Steam (Windows):** detecta a instalação (registro do Windows +
-  caminhos comuns), lê `steamapps/libraryfolders.vdf`, enumera
-  `appmanifest_*.acf` com App ID, nome, biblioteca e pasta; exporta JSON/CSV.
-- **Catálogo local em SQLite:** jogos, associações Android ↔ Steam,
-  histórico, backups, pareamentos e configurações.
-- **Associação com confiança:** sugere correspondência por título/aliases,
-  mostra a confiança e nunca associa silenciosamente em caso de ambiguidade.
-- **Descoberta de saves no Windows:** Steam `userdata/<conta>/<appid>/remote`,
-  Documents, Saved Games, AppData, LocalAppData, LocalLow e pasta do jogo —
-  sempre como candidatos com motivo e confiança, para você confirmar.
-- **Motor de sincronização seguro:** SHA-256, manifesto da última
-  sincronização, conflito quando os dois lados mudaram (nunca decide só
-  pela data), backup versionado antes de sobrescrever, substituição
-  atômica, dry-run, restauração de backup e bloqueio se o jogo estiver aberto.
-- **Adaptadores por jogo:** estrutura isolada/versionada + adaptador de
-  cópia direta + análise local de amostras (ZIP, gzip, zlib, JSON, SQLite,
-  entropia, prefixo/sufixo comuns). Conversão só é declarada validada
-  depois de teste real — sem evidência, fica "experimental".
-- **Companion Android (Kotlin):** acha o PC sozinho na rede, pareia com
-  confirmação no PC, escaneia apps e pastas de save acessíveis e executa
-  o envio/download com SHA-256 conferido, backup antes de sobrescrever e
-  lixeira própria em vez de apagar. Sem root.
-- **Rede local autenticada:** código de pareamento de uso único (5 min),
-  token por aparelho (só o hash fica no banco), revogação de pareamentos,
-  proteção contra path traversal e limite de tamanho. Sem cloud e sem
-  Syncthing. Ver [docs/PROTOCOLO.md](docs/PROTOCOLO.md).
+## Rodar
 
-## Limitações honestas
-
-- **Nenhum jogo específico está validado ainda.** Compatibilidade não é
-  presumida pelo título: cada jogo precisa de perfil com caminhos reais e
-  teste de ida e volta. O perfil em `profiles/` é fictício, só de exemplo.
-- Saves em armazenamento privado de outro app Android são inacessíveis sem
-  root ou exportação pelo próprio jogo. O companion usa a pasta que você
-  autorizar via SAF; não recomendamos root como requisito.
-- Não contornamos DRM, anti-cheat nem criptografia vinculada a conta.
-  Save vinculado a ID/conta pode ser impossível de converter legitimamente.
-- O transporte LAN é HTTP com token de pareamento na sua rede local
-  (HTTPS é suportado passando certificado ao servidor). Não exponha a
-  porta para a internet.
-
-## Como usar (Windows)
-
-### Pacote pronto (sem instalar Python)
-Baixe `savebridge-v1.11.14-windows-pronto.zip`, extraia e abra
-`SaveBridge.exe` (ou `SaveBridge.bat`). Ele já traz Python e PySide6
-embutidos. O executável não tem assinatura digital, então o SmartScreen
-pode avisar na primeira vez.
-
-### A partir do código-fonte
-```bat
-scripts\instalar-dev.bat     :: cria .venv e instala dependências fixadas
-scripts\executar.bat         :: abre a interface
-scripts\testar.bat           :: roda os testes
-scripts\compilar-exe.bat     :: gera dist\SaveBridge.exe via PyInstaller
+```powershell
+pip install -r requirements.txt
+python run.py
 ```
 
-### Linha de comando
-```bat
-python -m savebridge scan --export json --out jogos.json
-python -m savebridge discover 123456
-python -m savebridge analyze save-android.dat save-windows.dat
-python -m savebridge sync "pasta-android" "pasta-windows" --dry-run
-python -m savebridge serve
+O ADB precisa estar em `tools/adb.exe` (com `AdbWinApi.dll` e
+`AdbWinUsbApi.dll` ao lado) no empacotamento para Windows. Conexão
+por cabo USB ou pelo campo IP:porta da Depuração sem fio; o código
+de pareamento é pedido uma vez e o endereço fica guardado para
+reconectar sozinho.
+
+Se existir um `android_apps.json` na pasta do programa
+(`{"pacote": "Nome do jogo"}`), os nomes dos apps vêm dele; sem ele,
+o programa tenta o `dumpsys` e o próprio pacote.
+
+## Testes
+
+```powershell
+python -m unittest discover -s tests
 ```
 
-### Android
-Instale o `savebridge-v1.7.0.apk` no celular (ou compile a pasta
-`android/` no Android Studio, SDK 34+, JDK 17). Abra o SaveBridge nos dois,
-na mesma rede Wi-Fi: o celular acha o PC sozinho, você confirma o
-pareamento no PC uma vez e concede "acesso a todos os arquivos" no celular
-uma vez. Depois é só apertar SINCRONIZAR — o programa acha a pasta de save
-no PC e no celular sozinho. Se os dois saves estiverem diferentes, ele
-pergunta qual vale (com backup do outro) em vez de decidir pela data.
+Cobrem as partes 2, 3, 5 e 6 com pastas temporárias e ADB
+simulado, mais casamento de nomes e substituição local.
 
-## Estrutura
+## Limites honestos
 
-```
-src/savebridge/   núcleo Python (steam, profiles, db, discovery, sync,
-                  adapters, lan, cli, gui)
-android/          companion Kotlin (SAF, pareamento, transferência)
-profiles/         perfis JSON de exemplo (fictícios)
-tests/            testes do núcleo (unittest, saves fictícios)
-docs/             protocolo LAN e guia de adaptadores
-scripts/          .bat de desenvolvimento, testes e build
-```
-
-## Segurança dos seus saves
-
-- Backup versionado dos dois lados antes de qualquer escrita.
-- Conflito nunca é resolvido automaticamente sem você escolher o lado.
-- Escrita atômica com conferência de hash; se falhar, restaura o backup.
-- Os saves permanecem nos seus aparelhos; nada é enviado para servidores.
-- APKs e saves são tratados como arquivos não confiáveis: nada é executado.
+- Sem root: save fechado dentro do app (`/data/data/...` ou arquivo
+  selado) não é acessível e aparece como não encontrado.
+- Ainda não testado no PC/celular reais nem empacotado para Windows.
+- Sem app companion nem QR visual nesta versão: pareamento pelo
+  campo de endereço + código, ou cabo.
